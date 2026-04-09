@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Sports Terminal</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d0d0d; font-family: 'Share Tech Mono', monospace; color: #ccc; min-height: 100vh; }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
+  input, button { font-family: 'Share Tech Mono', monospace; }
+  .game-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:10px; }
+  .game-row + .game-row { border-top: 1px solid #141414; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+
+// ── SEASON CONFIG ─────────────────────────────────────────────────────────────
+function isInSeason(sport) {
+  const now = new Date();
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  if (sport === 'mlb') {
+    if (m < 3 || m > 11) return false;
+    if (m === 3 && d < 20) return false;
+    if (m === 11 && d > 5) return false;
+    return true;
+  }
+  if (sport === 'nfl') {
+    if (m >= 9) return true;
+    if (m === 1) return true;
+    if (m === 2 && d <= 15) return true;
+    return false;
+  }
+  return true;
+}
+
+function seasonLabel(sport) {
+  if (sport === 'mlb') return 'Late Mar – Early Nov';
+  if (sport === 'nfl') return 'Sep – mid-Feb';
+  return '';
+}
+
+// ── API CONFIG ────────────────────────────────────────────────────────────────
+const SPORT = {
+  mlb: { base: "https://v1.baseball.api-sports.io",           season: 2026, league: 1 },
+  nfl: { base: "https://v1.american-football.api-sports.io",  season: 2025, league: 1 },
+};
+
+const TEAMS = [
+  { key:"bos", sport:"mlb", search:"Boston Red Sox",       label:"RED SOX",  abbr:"BOS", accent:"#E8394A" },
+  { key:"nyy", sport:"mlb", search:"New York Yankees",     label:"YANKEES",  abbr:"NYY", accent:"#9BBDD4" },
+  { key:"buf", sport:"nfl", search:"Buffalo Bills",        label:"BILLS",    abbr:"BUF", accent:"#6AADFF" },
+  { key:"pit", sport:"nfl", search:"Pittsburgh Steelers",  label:"STEELERS", abbr:"PIT", accent:"#FFB612" },
+];
+
+// ── API HELPERS ───────────────────────────────────────────────────────────────
+const delay = ms => new Promise(r => setTimeout(r, ms));
+
+// CORS proxy — forwards headers (API key stays in header, not URL)
+const PROXY = "https://corsproxy.io/?";
+const proxied = url => PROXY + encodeURIComponent(url);
+
+async function apiFetch(url, key) {
+  const r = await fetch(proxied(url), { headers: { "x-apisports-key": key } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const d = await r.json();
+  if (d.errors) {
+    const errs = typeof d.errors === 'object' && !Array.isArray(d.errors)
+      ? Object.values(d.errors) : [d.errors];
+    const msg = errs.filter(Boolean).join(', ');
+    if (msg) throw new Error(msg);
+  }
+  return d.response ?? [];
+}
+
+async function testConnection(key) {
+  try {
+    const r = await fetch(proxied(`${SPORT.mlb.base}/status`), { headers: { "x-apisports-key": key } });
+    const d = await r.json();
+    if (!r.ok) return { ok:false, msg:`HTTP ${r.status} — ${JSON.stringify(d).slice(0,120)}` };
+    if (d.errors && Object.values(d.errors).some(Boolean))
+      return { ok:false, msg:Object.values(d.errors).join(', ') };
+    const acct = d.response?.account;
+    return { ok:true, msg:`Connected · ${acct?.firstname ?? ''} ${acct?.lastname ?? ''} · ${d.response?.subscription?.plan ?? 'unknown plan'}` };
+  } catch(e) {
+    return { ok:false, msg:`Network error: ${e.message}` };
+  }
+}
+
+// ── GAME PROCESSING ───────────────────────────────────────────────────────────
+const LIVE_ST   = new Set(["LIVE","IN_PROGRESS","Q1","Q2","Q3","Q4","HT","OT","P1","P2","P3","BT"]);
+const FINISH_ST = new Set(["FT","AOT","AET","AP","POST","CANC","SUSP","F","Final"]);
+
+function getDateMs(g, sport) {
+  if (sport === 'nfl') {
+    if (g.game?.date?.timestamp) return g.game.date.timestamp * 1000;
+    const ds = g.game?.date?.date, t = g.game?.date?.time;
+    return ds ? new Date(`${ds}T${t??'00:00'}:00`).getTime() : NaN;
+  }
+  if (g.timestamp) return g.timestamp * 1000;
+  return g.date ? new Date(`${g.date}T${g.time??'00:00'}:00`).getTime() : NaN;
+}
+
+function processGames(raw, teamId, sport) {
+  const now = Date.now();
+  const live = [], done = [], upcoming = [];
+  for (const g of raw) {
+    const isNFL  = sport === 'nfl';
+    const status = (isNFL ? g.game?.status?.short : g.status?.short) ?? '';
+    const dateMs = getDateMs(g, sport);
+    const isHome = g.teams?.home?.id === teamId;
+    const oppTeam = isHome ? g.teams?.away : g.teams?.home;
+    let myScore, oppScore;
+    if (isNFL) {
+      myScore  = isHome ? g.scores?.home?.total : g.scores?.away?.total;
+      oppScore = isHome ? g.scores?.away?.total : g.scores?.home?.total;
+    } else {
+      myScore  = isHome ? g.teams?.home?.score : g.teams?.away?.score;
+      oppScore = isHome ? g.teams?.away?.score : g.teams?.home?.score;
+    }
+    const entry = {
+      id: g.id ?? g.game?.id, dateMs: isNaN(dateMs)?null:dateMs,
+      status, isHome, opponent: oppTeam?.name ?? 'TBD',
+      myScore, oppScore,
+      win: myScore != null && oppScore != null && +myScore > +oppScore,
+      period: (isNFL ? g.game?.status?.long : g.status?.long) ?? status,
+    };
+    if (LIVE_ST.has(status)) live.push(entry);
+    else if (FINISH_ST.has(status)) done.push(entry);
+    else if (entry.dateMs && entry.dateMs > now) upcoming.push(entry);
+    else if (entry.dateMs && entry.dateMs <= now && myScore != null) done.push(entry);
+  }
+  done.sort((a,b)=>(b.dateMs??0)-(a.dateMs??0));
+  upcoming.sort((a,b)=>(a.dateMs??0)-(b.dateMs??0));
+  return { live, recent:done.slice(0,3), next:upcoming[0]??null };
+}
+
+function extractStanding(raw, teamId) {
+  for (const item of [raw].flat(Infinity)) {
+    if (item?.team?.id === teamId) {
+      return {
+        wins:     item.games?.won  ?? item.won  ?? 0,
+        losses:   item.games?.lost ?? item.lost ?? 0,
+        position: item.position ?? 1,
+        division: item.division ?? item.group?.name ?? '',
+      };
+    }
+  }
+  return null;
+}
+
+// ── FORMAT ────────────────────────────────────────────────────────────────────
+const fmtDate = ms => ms ? new Date(ms).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—';
+const fmtTime = ms => ms ? new Date(ms).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}) : '';
+function shortName(n) {
+  if (!n) return '???';
+  const p = n.trim().split(' ');
+  return p.length > 2 ? p.slice(-2).join(' ') : n;
+}
+function esc(s) {
+  return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── STATE ─────────────────────────────────────────────────────────────────────
+let S = {
+  view:'login', apiKey:'', teamIds:{}, games:{}, standings:{},
+  teamErrors:{}, connTest:null, loading:false, loadStatus:'', lastUpdate:null,
+};
+function set(patch) { S={...S,...patch}; render(); }
+
+// ── RENDER ────────────────────────────────────────────────────────────────────
+function render() {
+  document.getElementById('app').innerHTML = S.view==='login' ? html_login() : html_dash();
+  S.view === 'login' ? bind_login() : bind_dash();
+}
+
+// ── LOGIN ─────────────────────────────────────────────────────────────────────
+function html_login() {
+  const ct = S.connTest;
+  const banner = ct ? `
+    <div style="font-size:10px;color:${ct.ok?'#4ADE80':'#F87171'};max-width:340px;
+                text-align:center;line-height:1.7;word-break:break-all;">
+      ${ct.ok?'✓':'✗'} ${esc(ct.msg)}
+    </div>` : '';
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;
+                min-height:100vh;gap:18px;padding:20px;">
+      <div style="color:#222;font-size:9px;letter-spacing:.18em;">SPORTS TERMINAL v2</div>
+      <div style="color:#555;font-size:13px;">api-sports.io key</div>
+      <div style="display:flex;gap:6px;width:340px;">
+        <input id="keyIn" type="password" placeholder="your key here"
+          style="flex:1;background:#0f0f0f;border:1px solid #222;border-radius:3px;
+                 color:#ccc;font-size:11px;padding:8px 10px;outline:none;"/>
+        <button id="testBtn"
+          style="background:#0f0f0f;border:1px solid #222;color:#555;font-size:10px;
+                 padding:8px 10px;border-radius:3px;cursor:pointer;">TEST</button>
+        <button id="goBtn"
+          style="background:#141414;border:1px solid #252525;color:#777;font-size:11px;
+                 padding:8px 12px;border-radius:3px;cursor:pointer;">GO →</button>
+      </div>
+      ${banner}
+      <div style="color:#1e1e1e;font-size:9px;text-align:center;line-height:1.8;">
+        Free tier · ~100 req/day · ~10 req/load
+      </div>
+    </div>`;
+}
+
+function bind_login() {
+  const inp = document.getElementById('keyIn');
+  const go = () => {
+    const k = inp.value.trim();
+    if (!k) return;
+    set({ apiKey:k, view:'dashboard', connTest:null });
+    fetchAll(k, {});
+  };
+  document.getElementById('goBtn').addEventListener('click', go);
+  inp.addEventListener('keydown', e => e.key==='Enter' && go());
+  document.getElementById('testBtn').addEventListener('click', async () => {
+    const k = inp.value.trim();
+    if (!k) return;
+    set({ connTest:{ok:false, msg:'Testing...'} });
+    const r = await testConnection(k);
+    set({ connTest:r });
+  });
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────────────────────────
+function html_dash() {
+  const secs = [
+    { sport:'mlb', label:'⚾ MLB', teams: TEAMS.filter(t=>t.sport==='mlb') },
+    { sport:'nfl', label:'🏈 NFL', teams: TEAMS.filter(t=>t.sport==='nfl') },
+  ].map(sec => isInSeason(sec.sport) ? html_section(sec) : html_offseason(sec)).join('');
+
+  const time = S.lastUpdate
+    ? S.lastUpdate.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit',second:'2-digit'}) : '';
+
+  return `
+    <div style="min-height:100vh;">
+      <div style="display:flex;justify-content:space-between;align-items:center;
+                  padding:7px 12px;border-bottom:1px solid #141414;">
+        <span style="color:#222;font-size:9px;letter-spacing:.12em;">SPORTS TERMINAL</span>
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${S.loadStatus?`<span style="color:#333;font-size:9px;">${esc(S.loadStatus)}</span>`:''}
+          ${time?`<span style="color:#252525;font-size:9px;">${time}</span>`:''}
+          <button id="refreshBtn" ${S.loading?'disabled':''}
+            style="background:none;border:1px solid #1e1e1e;color:${S.loading?'#222':'#444'};
+                   font-size:9px;padding:3px 8px;border-radius:2px;
+                   cursor:${S.loading?'default':'pointer'};">
+            ${S.loading?S.loadStatus||'···':'↺ REFRESH'}
+          </button>
+          <button id="backBtn" style="background:none;border:none;color:#1e1e1e;font-size:9px;cursor:pointer;">⌁</button>
+        </div>
+      </div>
+      <div style="padding:10px;display:flex;flex-direction:column;gap:12px;">${secs}</div>
+    </div>`;
+}
+
+function html_offseason(sec) {
+  return `
+    <div style="display:flex;align-items:center;gap:10px;padding:5px 0;">
+      <span style="color:#1e1e1e;font-size:9px;letter-spacing:.1em;">${sec.label}</span>
+      <div style="flex:1;border-top:1px solid #141414;"></div>
+      <span style="color:#1e1e1e;font-size:9px;">OFF SEASON · ${seasonLabel(sec.sport)}</span>
+    </div>`;
+}
+
+function html_section(sec) {
+  return `
+    <div>
+      <div style="color:#272727;font-size:9px;letter-spacing:.12em;margin-bottom:7px;">
+        ${sec.label} · ${SPORT[sec.sport].season}
+      </div>
+      <div style="display:flex;gap:8px;">
+        ${sec.teams.map(t=>html_card(t,sec.sport)).join('')}
+      </div>
+    </div>`;
+}
+
+function html_card(team, sport) {
+  const tid      = S.teamIds[team.key];
+  const gdata    = S.games[team.key];
+  const standing = tid && S.standings[sport] ? extractStanding(S.standings[sport], tid) : null;
+  const loading  = S.loading && !gdata;
+  const terr     = S.teamErrors[team.key];
+
+  const record  = standing ? `${standing.wins}-${standing.losses}` : (loading?'···':'–-–');
+  const div     = standing ? `#${standing.position} ${standing.division}` : '';
+  const { live=[], recent=[], next=null } = gdata ?? {};
+  const liveGame = live[0] ?? null;
+
+  let nextRow = liveGame ? html_gamerow(liveGame,true) : html_nextrow(next);
+  let recentRows;
+  if (loading) recentRows = `<div style="color:#222;font-size:9px;padding:3px 0;">FETCHING DATA...</div>`;
+  else if (terr) recentRows = `<div style="color:#7f2020;font-size:9px;padding:3px 0;word-break:break-all;">${esc(terr)}</div>`;
+  else if (recent.length) recentRows = recent.map(g=>html_gamerow(g,false)).join('');
+  else recentRows = `<div style="color:#222;font-size:9px;padding:3px 0;">NO DATA</div>`;
+
+  const dbg = (!loading && !gdata)
+    ? `<div style="color:#1e1e1e;font-size:8px;margin-top:4px;">${tid?`team_id:${tid}`:'team_id: unresolved'}</div>`
+    : '';
+
+  return `
+    <div style="flex:1;min-width:0;background:#0f0f0f;border:1px solid #1c1c1c;border-radius:3px;padding:10px 11px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
+        <div>
+          <div style="color:${team.accent};font-size:13px;font-weight:700;letter-spacing:.06em;">${team.label}</div>
+          ${div?`<div style="color:#303030;font-size:9px;margin-top:2px;">${div}</div>`:''}
+        </div>
+        <div style="font-size:20px;font-weight:700;color:#d0d0d0;line-height:1;">${record}</div>
+      </div>
+      ${nextRow}
+      <div style="border-top:1px solid #161616;margin:6px 0 4px;"></div>
+      ${recentRows}${dbg}
+    </div>`;
+}
+
+function html_gamerow(g, isLive) {
+  const rc = isLive ? '#FFB612' : (g.win?'#4ADE80':'#F87171');
+  const hasScore = g.myScore!=null && g.oppScore!=null;
+  const icon = isLive
+    ? `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#FFB612;animation:blink 1.4s infinite;flex-shrink:0;"></span>`
+    : `<span style="color:${rc};width:10px;">${g.win?'W':'L'}</span>`;
+  const datePart = isLive ? g.period : fmtDate(g.dateMs);
+  const scorePart = hasScore ? `${g.myScore}–${g.oppScore}` : (isLive?'LIVE':fmtTime(g.dateMs));
+  return `
+    <div class="game-row">
+      ${icon}
+      <span style="color:#454545;width:50px;flex-shrink:0;">${datePart}</span>
+      <span style="color:#686868;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        ${g.isHome?'vs':'&nbsp;@'} ${esc(shortName(g.opponent))}
+      </span>
+      <span style="color:#c8c8c8;font-weight:700;font-size:11px;flex-shrink:0;">${scorePart}</span>
+    </div>`;
+}
+
+function html_nextrow(g) {
+  if (!g) return `
+    <div class="game-row">
+      <span style="color:#282828;">▸</span>
+      <span style="color:#282828;font-size:9px;">NO UPCOMING SCHEDULED</span>
+    </div>`;
+  return `
+    <div class="game-row">
+      <span style="color:#334455;flex-shrink:0;">▸</span>
+      <span style="color:#454545;width:50px;flex-shrink:0;">${fmtDate(g.dateMs)}</span>
+      <span style="color:#686868;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        ${g.isHome?'vs':'&nbsp;@'} ${esc(shortName(g.opponent))}
+      </span>
+      <span style="color:#484848;">${fmtTime(g.dateMs)}</span>
+    </div>`;
+}
+
+function bind_dash() {
+  document.getElementById('refreshBtn')?.addEventListener('click', () => {
+    if (!S.loading) fetchAll(S.apiKey, S.teamIds);
+  });
+  document.getElementById('backBtn')?.addEventListener('click', () => {
+    set({ view:'login', apiKey:'', teamIds:{}, games:{}, standings:{}, teamErrors:{}, connTest:null, lastUpdate:null });
+  });
+}
+
+// ── DATA FETCHING ──────────────────────────────────────────────────────────────
+async function fetchAll(apiKey, existingIds) {
+  set({ loading:true, loadStatus:'Resolving teams...', teamErrors:{} });
+  const ids = {...existingIds};
+  const errs = {};
+
+  for (const team of TEAMS) {
+    if (!isInSeason(team.sport) || ids[team.key]) continue;
+    try {
+      const { base } = SPORT[team.sport];
+      const res = await apiFetch(`${base}/teams?search=${encodeURIComponent(team.search)}`, apiKey);
+      ids[team.key] = res[0]?.id ?? null;
+      if (!ids[team.key]) errs[team.key] = 'Team not found';
+      await delay(300);
+    } catch(e) { errs[team.key] = e.message; }
+  }
+  set({ teamIds:ids, loadStatus:'Fetching standings...' });
+
+  const newStandings = {...S.standings};
+  for (const sport of ['mlb','nfl']) {
+    if (!isInSeason(sport)) continue;
+    try {
+      const { base, league, season } = SPORT[sport];
+      newStandings[sport] = await apiFetch(`${base}/standings?league=${league}&season=${season}`, apiKey);
+      await delay(300);
+    } catch(e) { console.warn('standings', sport, e.message); }
+  }
+  set({ standings:newStandings, loadStatus:'Fetching games...' });
+
+  const newGames = {...S.games};
+  for (const team of TEAMS) {
+    if (!isInSeason(team.sport)) continue;
+    const tid = ids[team.key];
+    if (!tid) continue;
+    try {
+      const { base, season } = SPORT[team.sport];
+      const res = await apiFetch(`${base}/games?team=${tid}&season=${season}`, apiKey);
+      newGames[team.key] = processGames(res, tid, team.sport);
+      await delay(300);
+    } catch(e) { errs[team.key] = (errs[team.key]?errs[team.key]+' | ':'')+e.message; }
+  }
+
+  set({ games:newGames, teamErrors:errs, loading:false, loadStatus:'', lastUpdate:new Date() });
+}
+
+render();
+</script>
+</body>
+</html>
