@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- v7 -->
+<!-- v8 -->
 <html>
 <head>
 <meta charset="UTF-8">
@@ -16,12 +16,12 @@
         border-bottom:1px solid #1e341e; color:#3d5e3d; font-size:13px; font-weight:400;
         padding:7px 12px; cursor:pointer; letter-spacing:.04em; }
   .tb.on { color:#a8c898; }
-  .srow { display:flex; align-items:center; padding:3px 10px; border-bottom:1px solid #1a2e1a; font-size:13px; font-weight:700; letter-spacing:.05em; }
+  .srow { display:flex; align-items:center; padding:5px 10px; border-bottom:1px solid #1a2e1a; font-size:16px; font-weight:700; letter-spacing:.05em; }
   .srow:last-child { border-bottom:none; }
 </style>
 </head>
 <body>
-<div style="position:fixed;top:0;right:0;background:#162416;color:#3d5e3d;font-family:'Oswald',sans-serif;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;letter-spacing:.1em;">V7</div>
+<div style="position:fixed;top:0;right:0;background:#162416;color:#3d5e3d;font-family:'Oswald',sans-serif;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;letter-spacing:.1em;">V8</div>
 <div id="app" style="height:100%;overflow:hidden;"></div>
 <script>
 
@@ -113,14 +113,16 @@ function fmtGB(gb) {
 
 // ── API ───────────────────────────────────────────────────────────────────────
 async function apiFetchStandings() {
-  var r = await fetch(API + '/standings?leagueId=103,104&season=' + SEASON);
+  var r = await fetch(API + '/standings?leagueId=103,104&season=' + SEASON + '&hydrate=division,league,team');
   if (!r.ok) throw new Error('standings HTTP ' + r.status);
   var d = await r.json();
   var byTeam = {};
   var byDiv  = {};
   for (var i = 0; i < (d.records || []).length; i++) {
     var rec  = d.records[i];
-    var dn   = (rec.division && rec.division.name) || '';
+    var dn   = '';
+    if (rec.division) { dn = rec.division.name || rec.division.nameShort || rec.division.abbreviation || ''; }
+    if (!dn) continue;
     var divArr = [];
     for (var j = 0; j < (rec.teamRecords || []).length; j++) {
       var tr  = rec.teamRecords[j];
@@ -195,7 +197,7 @@ async function apiFetchSchedule(teamId) {
 // ── STATE ─────────────────────────────────────────────────────────────────────
 function initState() {
   var ids = Cache.get('teamIds') || [];
-  var cached = Cache.get('standings');
+  var cached = Cache.get('stv8');
   var standings = (cached && cached.byTeam) ? cached : null;
   var games = {};
   for (var i = 0; i < ids.length; i++) {
@@ -350,10 +352,10 @@ function html_dash() {
   var ageLabel = S.loading ? (S.status || 'LOADING...') : (gAge != null ? fmtAge(gAge) : '');
 
   var ctrlBar = '<div style="flex-shrink:0;display:flex;justify-content:space-between;align-items:center;padding:5px 10px;background:#162416;border-bottom:2px solid #1e341e;">'
-    + '<span style="color:#2a4a2a;font-size:10px;letter-spacing:.1em;">' + esc(ageLabel) + '</span>'
+    + '<span style="color:#2a4a2a;font-size:12px;letter-spacing:.1em;">' + esc(ageLabel) + '</span>'
     + '<div style="display:flex;gap:6px;">'
-    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #263a26;color:' + (S.loading ? '#263a26' : '#4a6e4a') + ';font-size:10px;padding:2px 8px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
-    + '<button id="editBtn" style="background:none;border:1px solid #263a26;color:#4a6e4a;font-size:10px;padding:2px 8px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">EDIT</button>'
+    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #263a26;color:' + (S.loading ? '#263a26' : '#4a6e4a') + ';font-size:12px;padding:3px 10px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
+    + '<button id="editBtn" style="background:none;border:1px solid #263a26;color:#4a6e4a;font-size:12px;padding:3px 10px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">EDIT</button>'
     + '</div></div>';
 
   return '<div style="height:100%;display:flex;flex-direction:column;">'
@@ -367,8 +369,8 @@ function html_dash() {
 }
 
 function secHeader(title, cols) {
-  return '<div style="flex-shrink:0;display:flex;align-items:center;padding:3px 10px;background:#162416;border-bottom:1px solid #1e341e;">'
-    + '<span style="flex:1;font-size:10px;color:#3d5e3d;letter-spacing:.2em;">' + title + '</span>'
+  return '<div style="flex-shrink:0;display:flex;align-items:center;padding:4px 10px;background:#162416;border-bottom:1px solid #1e341e;">'
+    + '<span style="flex:1;font-size:12px;color:#3d5e3d;letter-spacing:.2em;">' + title + '</span>'
     + (cols || '')
     + '</div>';
 }
@@ -378,9 +380,9 @@ function html_sec_standings() {
   var meta = standingsMeta();
   var selectedIds = S.teamIds;
 
-  var headerRight = '<span style="width:26px;text-align:right;font-size:9px;color:#3d5e3d;letter-spacing:.1em;">W</span>'
-    + '<span style="width:26px;text-align:right;font-size:9px;color:#3d5e3d;letter-spacing:.1em;">L</span>'
-    + '<span style="width:34px;text-align:right;font-size:9px;color:#2a4a2a;letter-spacing:.1em;">GB</span>';
+  var headerRight = '<span style="width:28px;text-align:right;font-size:11px;color:#3d5e3d;letter-spacing:.1em;">W</span>'
+    + '<span style="width:28px;text-align:right;font-size:11px;color:#3d5e3d;letter-spacing:.1em;">L</span>'
+    + '<span style="width:36px;text-align:right;font-size:11px;color:#2a4a2a;letter-spacing:.1em;">GB</span>';
 
   var title = meta.mode === 'full' ? shortDiv(meta.divName) : 'STANDINGS';
   var hdr = secHeader(title, headerRight);
@@ -396,9 +398,9 @@ function html_sec_standings() {
     var gbColor    = isSelected ? '#5a7e5a' : '#243a24';
     return '<div class="srow">'
       + '<span style="flex:1;color:' + nameColor + ';font-size:13px;">' + esc(row.abbr) + '</span>'
-      + '<span style="width:26px;text-align:right;color:' + numColor + ';">' + esc(String(row.wins)) + '</span>'
-      + '<span style="width:26px;text-align:right;color:' + numColor + ';">' + esc(String(row.losses)) + '</span>'
-      + '<span style="width:34px;text-align:right;color:' + gbColor + ';font-size:11px;">' + esc(fmtGB(row.gb)) + '</span>'
+      + '<span style="width:28px;text-align:right;color:' + numColor + ';">' + esc(String(row.wins)) + '</span>'
+      + '<span style="width:28px;text-align:right;color:' + numColor + ';">' + esc(String(row.losses)) + '</span>'
+      + '<span style="width:36px;text-align:right;color:' + gbColor + ';font-size:13px;">' + esc(fmtGB(row.gb)) + '</span>'
       + '</div>';
   }).join('');
 
@@ -414,7 +416,7 @@ function html_sec_today() {
 
     if (!gd) {
       var loadTxt = S.loading ? 'LOADING...' : '--';
-      return '<div class="srow"><span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+      return '<div class="srow"><span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
         + '<span style="color:#2a4a2a;font-size:11px;">' + loadTxt + '</span></div>';
     }
 
@@ -427,11 +429,11 @@ function html_sec_today() {
       var score = hasScore ? g.myScore + ' - ' + g.oppScore : 'LIVE';
       var period = g.inning || 'LIVE';
       return '<div class="srow">'
-        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
         + '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffd700;animation:blink 1.2s infinite;flex-shrink:0;margin-right:6px;"></span>'
         + '<span style="color:#ffd700;flex:1;">' + (g.home ? 'VS ' : '@ ') + oppName + '</span>'
-        + '<span style="color:#ffd700;font-size:11px;margin-right:8px;">' + esc(period) + '</span>'
-        + '<span style="color:#ffffff;font-size:13px;">' + esc(score) + '</span>'
+        + '<span style="color:#ffd700;font-size:13px;margin-right:8px;">' + esc(period) + '</span>'
+        + '<span style="color:#ffffff;font-size:16px;">' + esc(score) + '</span>'
         + '</div>';
     }
 
@@ -441,9 +443,9 @@ function html_sec_today() {
       var topp = getTeam(tg.oppId);
       var toppName = topp.abbr !== '???' ? topp.abbr : esc(tg.opponent).slice(0, 9);
       return '<div class="srow">'
-        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
         + '<span style="color:#a8c898;flex:1;">' + (tg.home ? 'VS ' : '@ ') + toppName + '</span>'
-        + '<span style="color:#ddd8c0;font-size:12px;">' + esc(fmtTime(tg.dateMs)) + '</span>'
+        + '<span style="color:#ddd8c0;font-size:15px;">' + esc(fmtTime(tg.dateMs)) + '</span>'
         + '</div>';
     }
 
@@ -453,14 +455,14 @@ function html_sec_today() {
       var nopp = getTeam(ng.oppId);
       var noppName = nopp.abbr !== '???' ? nopp.abbr : esc(ng.opponent).slice(0, 9);
       return '<div class="srow">'
-        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
-        + '<span style="color:#2e4e2e;font-size:11px;width:28px;flex-shrink:0;">OFF</span>'
-        + '<span style="color:#4a6e4a;flex:1;">' + esc(fmtDate(ng.dateMs)) + ' ' + (ng.home ? 'VS ' : '@ ') + noppName + '</span>'
+        + '<span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="color:#2e4e2e;font-size:14px;width:36px;flex-shrink:0;">OFF</span>'
+        + '<span style="color:#4a6e4a;font-size:14px;flex:1;">' + esc(fmtDate(ng.dateMs)) + ' ' + (ng.home ? 'VS ' : '@ ') + noppName + '</span>'
         + '</div>';
     }
 
-    return '<div class="srow"><span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
-      + '<span style="color:#2e4e2e;font-size:11px;">OFF</span></div>';
+    return '<div class="srow"><span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+      + '<span style="color:#2e4e2e;font-size:14px;">OFF</span></div>';
   }).join('');
 
   return hdr + rows;
@@ -476,14 +478,20 @@ function html_sec_last5() {
     var boxes  = '';
     for (var i = 0; i < 5; i++) {
       var g = recent[i];
-      var color, letter;
-      if (!g)         { color = '#243424'; letter = '-'; }
-      else if (g.win) { color = '#4ade80'; letter = 'W'; }
-      else            { color = '#f87171'; letter = 'L'; }
-      boxes += '<span style="width:22px;text-align:center;color:' + color + ';font-size:14px;">' + letter + '</span>';
+      if (!g) {
+        boxes += '<span style="min-width:52px;color:#243424;font-size:16px;">-</span>';
+      } else {
+        var color = g.win ? '#4ade80' : '#f87171';
+        var dimColor = g.win ? '#2a5e3a' : '#6a3030';
+        var letter = g.win ? 'W' : 'L';
+        var hasScore = g.myScore != null && g.oppScore != null;
+        var score = hasScore ? (g.myScore + '-' + g.oppScore) : '';
+        boxes += '<span style="min-width:52px;color:' + color + ';font-size:16px;white-space:nowrap;">'
+               + letter + '<span style="font-size:12px;color:' + dimColor + ';margin-left:3px;">' + score + '</span></span>';
+      }
     }
     return '<div class="srow">'
-      + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+      + '<span style="width:40px;color:#ffffff;">' + esc(team.abbr) + '</span>'
       + boxes
       + '</div>';
   }).join('');
@@ -504,16 +512,16 @@ function bind_dash() {
 async function fetchAll(force) {
   force = force || false;
   // bust stale-format cache
-  var cached = Cache.get('standings');
+  var cached = Cache.get('stv8');
   if (!force && cached && !cached.byTeam) { force = true; }
 
   set({ loading: true, status: 'LOADING...', error: null });
   try {
     var standings = S.standings;
-    var sa = Cache.age('standings');
+    var sa = Cache.age('stv8');
     if (force || !standings || sa == null || sa > TTL.standings) {
       standings = await apiFetchStandings();
-      Cache.set('standings', standings, TTL.standings);
+      Cache.set('stv8', standings, TTL.standings);
     }
     set({ standings: standings, status: 'FETCHING GAMES...' });
 
