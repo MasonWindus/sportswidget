@@ -65,7 +65,7 @@ games:     5*60*1000,      // 5 minutes
 };
 
 const Cache = {
-*k: k => ’st3*’ + k,
+_k: k => ‘st3*’ + k,
 get(k) {
 try {
 const raw = localStorage.getItem(this._k(k));
