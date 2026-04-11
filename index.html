@@ -1,25 +1,27 @@
 <!DOCTYPE html>
-<!-- v6 -->
+<!-- v7 -->
 <html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MLB Terminal</title>
-<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<title>MLB</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@400;700&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
-  body { background: #0d0d0d; font-family: 'Share Tech Mono', monospace; color: #ccc; }
+  body { background: #111d11; font-family: 'Oswald', sans-serif; color: #ddd8c0; text-transform: uppercase; }
   @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
-  input, button { font-family: 'Share Tech Mono', monospace; }
-  .gr { display:flex; align-items:center; gap:5px; padding:2px 0; font-size:10px; }
-  .gr + .gr { border-top: 1px solid #141414; }
-  .tb { display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid #141414; color:#444; font-size:11px; padding:8px 4px; cursor:pointer; }
-  .tb.on { color:#bbb; }
+  input, button { font-family: 'Oswald', sans-serif; text-transform: uppercase; }
+  .tb { display:block; width:100%; text-align:left; background:none; border:none;
+        border-bottom:1px solid #1e341e; color:#3d5e3d; font-size:13px; font-weight:400;
+        padding:7px 12px; cursor:pointer; letter-spacing:.04em; }
+  .tb.on { color:#a8c898; }
+  .srow { display:flex; align-items:center; padding:3px 10px; border-bottom:1px solid #1a2e1a; font-size:13px; font-weight:700; letter-spacing:.05em; }
+  .srow:last-child { border-bottom:none; }
 </style>
 </head>
 <body>
-<div style="position:fixed;top:0;right:0;background:#1a1a1a;color:#4ADE80;font-family:monospace;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;">v6</div>
+<div style="position:fixed;top:0;right:0;background:#162416;color:#3d5e3d;font-family:'Oswald',sans-serif;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;letter-spacing:.1em;">V7</div>
 <div id="app" style="height:100%;overflow:hidden;"></div>
 <script>
 
@@ -85,6 +87,7 @@ const Cache = {
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 function dateStr(d) { return d.toISOString().slice(0, 10); }
+function todayStr() { return dateStr(new Date()); }
 function fmtDate(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '-'; }
 function fmtTime(ms) { return ms ? new Date(ms).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' }) : ''; }
 function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -100,11 +103,12 @@ function getTeam(id) {
   for (var i = 0; i < TEAMS.length; i++) { if (TEAMS[i].id === id) return TEAMS[i]; }
   return { name:'Unknown', abbr:'???', accent:'#555' };
 }
-function gridCols(n) {
-  if (n <= 1) return 1;
-  var wide = window.innerWidth >= 600;
-  if (wide) return n <= 3 ? n : (n === 4 ? 2 : 3);
-  return 2;
+function shortDiv(name) {
+  return (name || '').replace('American League', 'AL').replace('National League', 'NL').toUpperCase();
+}
+function fmtGB(gb) {
+  if (!gb || gb === '-' || gb === '-.-' || gb === '-.0') return '--';
+  return String(gb);
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -112,16 +116,26 @@ async function apiFetchStandings() {
   var r = await fetch(API + '/standings?leagueId=103,104&season=' + SEASON);
   if (!r.ok) throw new Error('standings HTTP ' + r.status);
   var d = await r.json();
-  var out = {};
+  var byTeam = {};
+  var byDiv  = {};
   for (var i = 0; i < (d.records || []).length; i++) {
-    var rec = d.records[i];
-    var dn  = (rec.division && rec.division.name) || '';
+    var rec  = d.records[i];
+    var dn   = (rec.division && rec.division.name) || '';
+    var divArr = [];
     for (var j = 0; j < (rec.teamRecords || []).length; j++) {
-      var tr = rec.teamRecords[j];
-      out[tr.team.id] = { wins: tr.wins, losses: tr.losses, rank: tr.divisionRank, div: dn };
+      var tr  = rec.teamRecords[j];
+      var tid = tr.team.id;
+      var abbr = getTeam(tid).abbr;
+      var gb   = tr.gamesBack || '-';
+      var rank = parseInt(tr.divisionRank) || (j + 1);
+      var entry = { id: tid, abbr: abbr, wins: tr.wins, losses: tr.losses, rank: rank, gb: gb, div: dn };
+      byTeam[tid] = entry;
+      divArr.push(entry);
     }
+    divArr.sort(function(a, b) { return a.rank - b.rank; });
+    byDiv[dn] = divArr;
   }
-  return out;
+  return { byTeam: byTeam, byDiv: byDiv };
 }
 
 async function apiFetchSchedule(teamId) {
@@ -131,7 +145,10 @@ async function apiFetchSchedule(teamId) {
         + '&startDate=' + past + '&endDate=' + future + '&gameType=R,S');
   if (!r.ok) throw new Error('schedule HTTP ' + r.status);
   var d = await r.json();
+
   var live = [], recent = [], upcoming = [];
+  var tday = todayStr();
+
   for (var i = 0; i < (d.dates || []).length; i++) {
     var day = d.dates[i];
     for (var j = 0; j < (day.games || []).length; j++) {
@@ -140,8 +157,14 @@ async function apiFetchSchedule(teamId) {
       var home  = g.teams.home.team.id === teamId;
       var mine  = home ? g.teams.home : g.teams.away;
       var opp   = home ? g.teams.away : g.teams.home;
+      var inning = '';
+      if (state === 'Live' && g.linescore) {
+        var half = g.linescore.inningHalf === 'Bottom' ? 'Bot' : 'Top';
+        inning = half + ' ' + (g.linescore.currentInningOrdinal || '');
+      }
       var e = {
         dateMs:   new Date(g.gameDate).getTime(),
+        dateDay:  day.date,
         home:     home,
         oppId:    opp.team.id,
         opponent: opp.team.name,
@@ -149,21 +172,31 @@ async function apiFetchSchedule(teamId) {
         oppScore: opp.score  != null ? opp.score  : null,
         win:      state === 'Final' ? (mine.isWinner || false) : null,
         state:    state,
-        detail:   (g.status && g.status.detailedState) || '',
+        inning:   inning,
       };
       if (state === 'Live')       live.push(e);
       else if (state === 'Final') recent.push(e);
       else                        upcoming.push(e);
     }
   }
+
   recent.sort(function(a, b) { return b.dateMs - a.dateMs; });
   upcoming.sort(function(a, b) { return a.dateMs - b.dateMs; });
-  return { live: live, recent: recent.slice(0, 2), next: upcoming[0] || null };
+
+  var todayGame = null, nextGame = null;
+  for (var k = 0; k < upcoming.length; k++) {
+    if (upcoming[k].dateDay === tday) { todayGame = upcoming[k]; break; }
+  }
+  if (!todayGame) nextGame = upcoming[0] || null;
+
+  return { live: live, recent: recent.slice(0, 5), todayGame: todayGame, next: nextGame };
 }
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 function initState() {
-  var ids   = Cache.get('teamIds') || [];
+  var ids = Cache.get('teamIds') || [];
+  var cached = Cache.get('standings');
+  var standings = (cached && cached.byTeam) ? cached : null;
   var games = {};
   for (var i = 0; i < ids.length; i++) {
     var cg = Cache.get('g' + ids[i]);
@@ -174,7 +207,7 @@ function initState() {
     teamIds:   ids,
     pending:   ids.slice(),
     search:    '',
-    standings: Cache.get('standings') || null,
+    standings: standings,
     games:     games,
     loading:   false,
     status:    '',
@@ -209,8 +242,9 @@ function teamRowsHTML(list, pending) {
   return list.map(function(t) {
     var on = pending.indexOf(t.id) !== -1;
     return '<button class="tb' + (on ? ' on' : '') + '" data-id="' + t.id + '">'
-      + esc(t.name) + ' <span style="color:#2a2a2a;">' + t.abbr + '</span>'
-      + (on ? '<span style="color:#4ADE80;float:right;padding-right:4px;">+</span>' : '')
+      + '<span style="font-weight:700;">' + t.abbr + '</span>'
+      + ' <span style="font-weight:400;font-size:12px;">' + esc(t.name) + '</span>'
+      + (on ? '<span style="color:#4ade80;float:right;">+</span>' : '')
       + '</button>';
   }).join('');
 }
@@ -220,19 +254,17 @@ function html_setup() {
   var list = q ? TEAMS.filter(function(t) {
     return t.name.toLowerCase().indexOf(q) !== -1 || t.abbr.toLowerCase().indexOf(q) !== -1;
   }) : TEAMS;
-  var n    = S.pending.length;
-  var btnColor  = n ? '#555' : '#252525';
-  var btnBorder = n ? '#252525' : '#1a1a1a';
+  var n = S.pending.length;
   return '<div style="height:100%;display:flex;flex-direction:column;overflow:hidden;">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #141414;flex-shrink:0;">'
-    + '<span style="color:#2a2a2a;font-size:9px;letter-spacing:.15em;">MLB TERMINAL</span>'
+    + '<div style="flex-shrink:0;display:flex;justify-content:space-between;align-items:center;padding:9px 12px;background:#162416;border-bottom:2px solid #1e341e;">'
+    + '<span style="color:#3d5e3d;font-size:11px;letter-spacing:.2em;">MLB TERMINAL</span>'
     + '<div style="display:flex;gap:10px;align-items:center;">'
-    + '<span style="color:#252525;font-size:9px;">' + n + ' / ' + MAX + '</span>'
-    + '<button id="doneBtn"' + (n ? '' : ' disabled') + ' style="background:none;border:1px solid ' + btnBorder + ';color:' + btnColor + ';font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">DONE</button>'
+    + '<span style="color:#2a4a2a;font-size:11px;">' + n + ' / ' + MAX + '</span>'
+    + '<button id="doneBtn"' + (n ? '' : ' disabled') + ' style="background:none;border:1px solid ' + (n ? '#3a5e3a' : '#223222') + ';color:' + (n ? '#a8c898' : '#2a4a2a') + ';font-size:11px;padding:3px 10px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">DONE</button>'
     + '</div></div>'
-    + '<input id="srch" type="text" placeholder="search..." autocomplete="off" value="' + esc(S.search) + '" '
-    + 'style="flex-shrink:0;width:100%;background:#0a0a0a;border:none;border-bottom:1px solid #141414;'
-    + 'color:#ccc;font-size:11px;padding:10px 12px;outline:none;"/>'
+    + '<input id="srch" type="text" placeholder="Search team..." autocomplete="off" value="' + esc(S.search) + '" '
+    + 'style="flex-shrink:0;width:100%;background:#142014;border:none;border-bottom:2px solid #1e341e;'
+    + 'color:#ddd8c0;font-size:13px;font-weight:700;letter-spacing:.05em;padding:9px 12px;outline:none;"/>'
     + '<div id="tlist" style="flex:1;overflow-y:auto;">' + teamRowsHTML(list, S.pending) + '</div>'
     + '</div>';
 }
@@ -283,106 +315,180 @@ function bind_setup() {
   bindTeamBtns();
 }
 
-// ── DASHBOARD VIEW ────────────────────────────────────────────────────────────
-function html_dash() {
-  var ids  = S.teamIds;
-  var cols = gridCols(ids.length);
-  var rows = Math.ceil(ids.length / cols);
+// ── STANDINGS LOGIC ───────────────────────────────────────────────────────────
+function standingsMeta() {
+  var st  = S.standings;
+  var ids = S.teamIds;
+  if (!st || !st.byTeam) return { mode: 'none' };
 
-  // Freshest age label across all teams
-  var gAge = null;
+  var divs = {};
   for (var i = 0; i < ids.length; i++) {
-    var a = Cache.age('g' + ids[i]);
+    var t = st.byTeam[ids[i]];
+    if (t) divs[t.div] = true;
+  }
+  var divNames = Object.keys(divs);
+
+  if (divNames.length === 1 && st.byDiv && st.byDiv[divNames[0]]) {
+    return { mode: 'full', divName: divNames[0], rows: st.byDiv[divNames[0]] };
+  }
+  var rows = [];
+  for (var j = 0; j < ids.length; j++) {
+    var e = st.byTeam[ids[j]];
+    if (e) rows.push(e);
+  }
+  rows.sort(function(a, b) { return a.div < b.div ? -1 : a.div > b.div ? 1 : a.rank - b.rank; });
+  return { mode: 'multi', rows: rows };
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────────────────────────
+function html_dash() {
+  var gAge = null;
+  for (var i = 0; i < S.teamIds.length; i++) {
+    var a = Cache.age('g' + S.teamIds[i]);
     if (a != null && (gAge == null || a < gAge)) gAge = a;
   }
-  var ageLabel = S.loading ? (S.status || '...') : (gAge != null ? fmtAge(gAge) : '');
+  var ageLabel = S.loading ? (S.status || 'LOADING...') : (gAge != null ? fmtAge(gAge) : '');
 
-  var cards = ids.map(function(id, idx) {
-    var alone  = ids.length % cols === 1 && idx === ids.length - 1;
-    var colSpan = alone ? 'grid-column:1/-1;' : '';
-    return '<div style="' + colSpan + 'background:#0d0d0d;overflow:hidden;display:flex;flex-direction:column;padding:9px 10px;min-height:0;">'
-      + html_card(id)
-      + '</div>';
-  }).join('');
+  var ctrlBar = '<div style="flex-shrink:0;display:flex;justify-content:space-between;align-items:center;padding:5px 10px;background:#162416;border-bottom:2px solid #1e341e;">'
+    + '<span style="color:#2a4a2a;font-size:10px;letter-spacing:.1em;">' + esc(ageLabel) + '</span>'
+    + '<div style="display:flex;gap:6px;">'
+    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #263a26;color:' + (S.loading ? '#263a26' : '#4a6e4a') + ';font-size:10px;padding:2px 8px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
+    + '<button id="editBtn" style="background:none;border:1px solid #263a26;color:#4a6e4a;font-size:10px;padding:2px 8px;border-radius:1px;cursor:pointer;letter-spacing:.1em;">EDIT</button>'
+    + '</div></div>';
 
   return '<div style="height:100%;display:flex;flex-direction:column;">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-bottom:1px solid #141414;flex-shrink:0;">'
-    + '<span style="color:#252525;font-size:9px;">' + esc(ageLabel) + '</span>'
-    + '<div style="display:flex;gap:8px;">'
-    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #1e1e1e;color:' + (S.loading ? '#1e1e1e' : '#3a3a3a') + ';font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
-    + '<button id="editBtn" style="background:none;border:1px solid #1e1e1e;color:#3a3a3a;font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">EDIT</button>'
-    + '</div></div>'
-    + '<div style="flex:1;display:grid;grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + rows + ',1fr);gap:1px;background:#141414;min-height:0;">'
-    + cards
+    + ctrlBar
+    + '<div style="flex:1;display:flex;flex-direction:column;min-height:0;">'
+    + '<div style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;border-bottom:2px solid #1e341e;">' + html_sec_standings() + '</div>'
+    + '<div style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;border-bottom:2px solid #1e341e;">' + html_sec_today() + '</div>'
+    + '<div style="flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;">' + html_sec_last5() + '</div>'
     + '</div>'
     + '</div>';
 }
 
-function html_card(id) {
-  var team   = getTeam(id);
-  var st     = S.standings && S.standings[id];
-  var gd     = S.games[id];
-  var record = st ? st.wins + '-' + st.losses : (S.loading ? '...' : '--');
-  var divTxt = st ? '#' + st.rank + ' ' + st.div : '';
+function secHeader(title, cols) {
+  return '<div style="flex-shrink:0;display:flex;align-items:center;padding:3px 10px;background:#162416;border-bottom:1px solid #1e341e;">'
+    + '<span style="flex:1;font-size:10px;color:#3d5e3d;letter-spacing:.2em;">' + title + '</span>'
+    + (cols || '')
+    + '</div>';
+}
 
-  var hdr = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:5px;flex-shrink:0;">'
-    + '<span style="color:' + team.accent + ';font-size:13px;font-weight:700;letter-spacing:.06em;">' + esc(team.abbr) + '</span>'
-    + '<div style="text-align:right;">'
-    + '<div style="color:#d0d0d0;font-size:15px;font-weight:700;line-height:1;">' + esc(record) + '</div>'
-    + (divTxt ? '<div style="color:#252525;font-size:8px;margin-top:1px;">' + esc(divTxt) + '</div>' : '')
-    + '</div></div>';
+// ── STANDINGS SECTION ─────────────────────────────────────────────────────────
+function html_sec_standings() {
+  var meta = standingsMeta();
+  var selectedIds = S.teamIds;
 
-  var body;
-  if (!gd) {
-    body = '<div style="color:#1e1e1e;font-size:9px;">' + (S.loading ? 'fetching...' : '--') + '</div>';
-  } else {
-    var liveGame = gd.live && gd.live[0];
-    var nextRow  = liveGame ? html_gamerow(liveGame, true) : html_nextrow(gd.next);
-    var recRows  = (gd.recent && gd.recent.length)
-      ? gd.recent.map(function(g) { return html_gamerow(g, false); }).join('')
-      : '<div class="gr"><span style="color:#1e1e1e;font-size:9px;">no recent</span></div>';
-    body = '<div style="flex:1;min-height:0;overflow:hidden;">'
-      + nextRow
-      + '<div style="border-top:1px solid #161616;margin:4px 0 3px;"></div>'
-      + recRows
-      + '</div>';
+  var headerRight = '<span style="width:26px;text-align:right;font-size:9px;color:#3d5e3d;letter-spacing:.1em;">W</span>'
+    + '<span style="width:26px;text-align:right;font-size:9px;color:#3d5e3d;letter-spacing:.1em;">L</span>'
+    + '<span style="width:34px;text-align:right;font-size:9px;color:#2a4a2a;letter-spacing:.1em;">GB</span>';
+
+  var title = meta.mode === 'full' ? shortDiv(meta.divName) : 'STANDINGS';
+  var hdr = secHeader(title, headerRight);
+
+  if (meta.mode === 'none') {
+    return hdr + '<div class="srow" style="color:#2a4a2a;">LOADING...</div>';
   }
 
-  return hdr + body;
+  var rows = meta.rows.map(function(row) {
+    var isSelected = selectedIds.indexOf(row.id) !== -1;
+    var nameColor  = isSelected ? '#ffffff' : '#3d5e3d';
+    var numColor   = isSelected ? '#ddd8c0' : '#2e4e2e';
+    var gbColor    = isSelected ? '#5a7e5a' : '#243a24';
+    return '<div class="srow">'
+      + '<span style="flex:1;color:' + nameColor + ';font-size:13px;">' + esc(row.abbr) + '</span>'
+      + '<span style="width:26px;text-align:right;color:' + numColor + ';">' + esc(String(row.wins)) + '</span>'
+      + '<span style="width:26px;text-align:right;color:' + numColor + ';">' + esc(String(row.losses)) + '</span>'
+      + '<span style="width:34px;text-align:right;color:' + gbColor + ';font-size:11px;">' + esc(fmtGB(row.gb)) + '</span>'
+      + '</div>';
+  }).join('');
+
+  return hdr + rows;
 }
 
-function html_gamerow(g, isLive) {
-  var rc       = isLive ? '#FFB612' : (g.win ? '#4ADE80' : '#F87171');
-  var oppTeam  = getTeam(g.oppId);
-  var oppName  = oppTeam.abbr !== '???' ? oppTeam.abbr : esc(g.opponent).slice(0, 9);
-  var hasScore = g.myScore != null && g.oppScore != null;
-  var icon = isLive
-    ? '<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#FFB612;animation:blink 1.4s infinite;flex-shrink:0;"></span>'
-    : '<span style="color:' + rc + ';width:10px;flex-shrink:0;">' + (g.win ? 'W' : 'L') + '</span>';
-  var datePart  = isLive ? (g.detail || 'LIVE') : fmtDate(g.dateMs);
-  var scorePart = hasScore ? g.myScore + '-' + g.oppScore : (isLive ? '' : fmtTime(g.dateMs));
-  return '<div class="gr">'
-    + icon
-    + '<span style="color:#3a3a3a;width:44px;flex-shrink:0;font-size:9px;">' + esc(String(datePart)) + '</span>'
-    + '<span style="color:#606060;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-    + (g.home ? 'vs ' : '@ ') + oppName
-    + '</span>'
-    + '<span style="color:#aaa;font-weight:700;font-size:10px;flex-shrink:0;">' + esc(String(scorePart)) + '</span>'
-    + '</div>';
+// ── TODAY SECTION ─────────────────────────────────────────────────────────────
+function html_sec_today() {
+  var hdr = secHeader('TODAY');
+  var rows = S.teamIds.map(function(id) {
+    var team = getTeam(id);
+    var gd   = S.games[id];
+
+    if (!gd) {
+      var loadTxt = S.loading ? 'LOADING...' : '--';
+      return '<div class="srow"><span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="color:#2a4a2a;font-size:11px;">' + loadTxt + '</span></div>';
+    }
+
+    // Live game
+    if (gd.live && gd.live.length) {
+      var g = gd.live[0];
+      var opp = getTeam(g.oppId);
+      var oppName = opp.abbr !== '???' ? opp.abbr : esc(g.opponent).slice(0, 9);
+      var hasScore = g.myScore != null && g.oppScore != null;
+      var score = hasScore ? g.myScore + ' - ' + g.oppScore : 'LIVE';
+      var period = g.inning || 'LIVE';
+      return '<div class="srow">'
+        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ffd700;animation:blink 1.2s infinite;flex-shrink:0;margin-right:6px;"></span>'
+        + '<span style="color:#ffd700;flex:1;">' + (g.home ? 'VS ' : '@ ') + oppName + '</span>'
+        + '<span style="color:#ffd700;font-size:11px;margin-right:8px;">' + esc(period) + '</span>'
+        + '<span style="color:#ffffff;font-size:13px;">' + esc(score) + '</span>'
+        + '</div>';
+    }
+
+    // Game today (not yet started)
+    if (gd.todayGame) {
+      var tg = gd.todayGame;
+      var topp = getTeam(tg.oppId);
+      var toppName = topp.abbr !== '???' ? topp.abbr : esc(tg.opponent).slice(0, 9);
+      return '<div class="srow">'
+        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="color:#a8c898;flex:1;">' + (tg.home ? 'VS ' : '@ ') + toppName + '</span>'
+        + '<span style="color:#ddd8c0;font-size:12px;">' + esc(fmtTime(tg.dateMs)) + '</span>'
+        + '</div>';
+    }
+
+    // Off today, show next game
+    if (gd.next) {
+      var ng = gd.next;
+      var nopp = getTeam(ng.oppId);
+      var noppName = nopp.abbr !== '???' ? nopp.abbr : esc(ng.opponent).slice(0, 9);
+      return '<div class="srow">'
+        + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+        + '<span style="color:#2e4e2e;font-size:11px;width:28px;flex-shrink:0;">OFF</span>'
+        + '<span style="color:#4a6e4a;flex:1;">' + esc(fmtDate(ng.dateMs)) + ' ' + (ng.home ? 'VS ' : '@ ') + noppName + '</span>'
+        + '</div>';
+    }
+
+    return '<div class="srow"><span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+      + '<span style="color:#2e4e2e;font-size:11px;">OFF</span></div>';
+  }).join('');
+
+  return hdr + rows;
 }
 
-function html_nextrow(g) {
-  if (!g) return '<div class="gr"><span style="color:#1e1e1e;font-size:9px;">no upcoming</span></div>';
-  var oppTeam = getTeam(g.oppId);
-  var oppName = oppTeam.abbr !== '???' ? oppTeam.abbr : esc(g.opponent).slice(0, 9);
-  return '<div class="gr">'
-    + '<span style="color:#2a3a4a;flex-shrink:0;width:10px;">-</span>'
-    + '<span style="color:#3a3a3a;width:44px;flex-shrink:0;font-size:9px;">' + fmtDate(g.dateMs) + '</span>'
-    + '<span style="color:#505050;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-    + (g.home ? 'vs ' : '@ ') + oppName
-    + '</span>'
-    + '<span style="color:#383838;font-size:9px;flex-shrink:0;">' + fmtTime(g.dateMs) + '</span>'
-    + '</div>';
+// ── LAST 5 SECTION ────────────────────────────────────────────────────────────
+function html_sec_last5() {
+  var hdr = secHeader('LAST 5');
+  var rows = S.teamIds.map(function(id) {
+    var team   = getTeam(id);
+    var gd     = S.games[id];
+    var recent = (gd && gd.recent) || [];
+    var boxes  = '';
+    for (var i = 0; i < 5; i++) {
+      var g = recent[i];
+      var color, letter;
+      if (!g)         { color = '#243424'; letter = '-'; }
+      else if (g.win) { color = '#4ade80'; letter = 'W'; }
+      else            { color = '#f87171'; letter = 'L'; }
+      boxes += '<span style="width:22px;text-align:center;color:' + color + ';font-size:14px;">' + letter + '</span>';
+    }
+    return '<div class="srow">'
+      + '<span style="width:36px;color:#ffffff;">' + esc(team.abbr) + '</span>'
+      + boxes
+      + '</div>';
+  }).join('');
+
+  return hdr + rows;
 }
 
 function bind_dash() {
@@ -397,7 +503,11 @@ function bind_dash() {
 // ── FETCH ─────────────────────────────────────────────────────────────────────
 async function fetchAll(force) {
   force = force || false;
-  set({ loading: true, status: 'loading...', error: null });
+  // bust stale-format cache
+  var cached = Cache.get('standings');
+  if (!force && cached && !cached.byTeam) { force = true; }
+
+  set({ loading: true, status: 'LOADING...', error: null });
   try {
     var standings = S.standings;
     var sa = Cache.age('standings');
@@ -405,7 +515,7 @@ async function fetchAll(force) {
       standings = await apiFetchStandings();
       Cache.set('standings', standings, TTL.standings);
     }
-    set({ standings: standings, status: 'fetching games...' });
+    set({ standings: standings, status: 'FETCHING GAMES...' });
 
     var ids = S.teamIds;
     var results = await Promise.all(ids.map(function(id) {
@@ -427,7 +537,6 @@ async function fetchAll(force) {
   }
 }
 
-// Re-layout grid on orientation change
 window.addEventListener('resize', function() {
   if (S && S.view === 'dashboard') render();
 });
@@ -435,7 +544,7 @@ window.addEventListener('resize', function() {
 // ── INIT ──────────────────────────────────────────────────────────────────────
 window.onerror = function(msg, src, line, col) {
   var el = document.getElementById('app');
-  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + msg + '<br>line ' + line + ':' + col + '</div>';
+  if (el) el.innerHTML = '<div style="padding:20px;color:#f87171;font-family:Oswald,sans-serif;font-size:13px;word-break:break-all;text-transform:uppercase;"><div style="color:#3d5e3d;margin-bottom:8px;">Error</div>' + msg + '<br>Line ' + line + ':' + col + '</div>';
 };
 try {
   S = initState();
@@ -443,7 +552,7 @@ try {
   render();
 } catch(e) {
   var el = document.getElementById('app');
-  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + e.message + '</div>';
+  if (el) el.innerHTML = '<div style="padding:20px;color:#f87171;font-family:Oswald,sans-serif;font-size:13px;word-break:break-all;text-transform:uppercase;"><div style="color:#3d5e3d;margin-bottom:8px;">Error</div>' + e.message + '</div>';
 }
 </script>
 </body>
