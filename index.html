@@ -116,7 +116,7 @@ const errs = typeof d.errors === ‘object’ && !Array.isArray(d.errors)
 const msg = errs.filter(Boolean).join(’, ’);
 if (msg) throw new Error(msg);
 }
-return d.response ?? [];
+return d.response != null ? d.response : [];
 }
 
 async function testConnection(key) {
