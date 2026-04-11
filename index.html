@@ -73,20 +73,20 @@ if (!raw) return null;
 const { value, ts, ttl } = JSON.parse(raw);
 if (ttl !== null && Date.now() - ts > ttl) { this.del(k); return null; }
 return value;
-} catch { return null; }
+} catch(e) { return null; }
 },
 set(k, value, ttl) {
 try {
 localStorage.setItem(this._k(k), JSON.stringify({ value, ts: Date.now(), ttl }));
-} catch { /* storage full */ }
+} catch(e) { /* storage full */ }
 },
-del(k) { try { localStorage.removeItem(this._k(k)); } catch {} },
+del(k) { try { localStorage.removeItem(this._k(k)); } catch(e) {} },
 age(k) {
 try {
 const raw = localStorage.getItem(this._k(k));
 if (!raw) return null;
 return Date.now() - JSON.parse(raw).ts;
-} catch { return null; }
+} catch(e) { return null; }
 },
 };
 
