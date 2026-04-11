@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- v5 -->
+<!-- v6 -->
 <html>
 <head>
 <meta charset="UTF-8">
@@ -8,22 +8,24 @@
 <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: #0d0d0d; font-family: 'Share Tech Mono', monospace; color: #ccc; min-height: 100vh; }
+  html, body { height: 100%; overflow: hidden; }
+  body { background: #0d0d0d; font-family: 'Share Tech Mono', monospace; color: #ccc; }
   @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.15} }
   input, button { font-family: 'Share Tech Mono', monospace; }
-  .game-row { display:flex; align-items:center; gap:6px; padding:3px 0; font-size:10px; }
-  .game-row + .game-row { border-top: 1px solid #141414; }
-  .team-btn { display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid #141414; color:#555; font-size:11px; padding:8px 4px; cursor:pointer; }
-  .team-btn:hover, .team-btn:active { color:#aaa; }
+  .gr { display:flex; align-items:center; gap:5px; padding:2px 0; font-size:10px; }
+  .gr + .gr { border-top: 1px solid #141414; }
+  .tb { display:block; width:100%; text-align:left; background:none; border:none; border-bottom:1px solid #141414; color:#444; font-size:11px; padding:8px 4px; cursor:pointer; }
+  .tb.on { color:#bbb; }
 </style>
 </head>
 <body>
-<div style="position:fixed;top:0;right:0;background:#1a1a1a;color:#4ADE80;font-family:monospace;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;">v5</div>
-<div id="app"></div>
+<div style="position:fixed;top:0;right:0;background:#1a1a1a;color:#4ADE80;font-family:monospace;font-size:9px;padding:2px 6px;z-index:9999;pointer-events:none;">v6</div>
+<div id="app" style="height:100%;overflow:hidden;"></div>
 <script>
 
 const API    = 'https://statsapi.mlb.com/api/v1';
 const SEASON = 2026;
+const MAX    = 6;
 
 const TEAMS = [
   { id:108, name:'Los Angeles Angels',    abbr:'LAA', accent:'#BA0021' },
@@ -33,14 +35,14 @@ const TEAMS = [
   { id:112, name:'Chicago Cubs',          abbr:'CHC', accent:'#0E3386' },
   { id:113, name:'Cincinnati Reds',       abbr:'CIN', accent:'#C6011F' },
   { id:114, name:'Cleveland Guardians',   abbr:'CLE', accent:'#E31937' },
-  { id:115, name:'Colorado Rockies',      abbr:'COL', accent:'#333366' },
-  { id:116, name:'Detroit Tigers',        abbr:'DET', accent:'#0C2340' },
+  { id:115, name:'Colorado Rockies',      abbr:'COL', accent:'#4A3728' },
+  { id:116, name:'Detroit Tigers',        abbr:'DET', accent:'#FA4616' },
   { id:117, name:'Houston Astros',        abbr:'HOU', accent:'#EB6E1F' },
   { id:118, name:'Kansas City Royals',    abbr:'KC',  accent:'#004687' },
   { id:119, name:'Los Angeles Dodgers',   abbr:'LAD', accent:'#005A9C' },
   { id:120, name:'Washington Nationals',  abbr:'WSH', accent:'#AB0003' },
   { id:121, name:'New York Mets',         abbr:'NYM', accent:'#FF5910' },
-  { id:133, name:'Athletics',             abbr:'ATH', accent:'#003831' },
+  { id:133, name:'Athletics',             abbr:'ATH', accent:'#EFB21E' },
   { id:134, name:'Pittsburgh Pirates',    abbr:'PIT', accent:'#FDB827' },
   { id:135, name:'San Diego Padres',      abbr:'SD',  accent:'#7F411C' },
   { id:136, name:'Seattle Mariners',      abbr:'SEA', accent:'#0C2C56' },
@@ -59,54 +61,50 @@ const TEAMS = [
 ];
 
 // ── CACHE ─────────────────────────────────────────────────────────────────────
-const TTL = {
-  standings: 24*60*60*1000,
-  games:     5*60*1000,
-};
+const TTL = { standings: 86400000, games: 300000 };
 
 const Cache = {
   _k: function(k) { return 'mlbt_' + k; },
   get: function(k) {
     try {
-      var raw = localStorage.getItem(this._k(k));
-      if (!raw) return null;
-      var obj = JSON.parse(raw);
-      if (obj.ttl !== null && Date.now() - obj.ts > obj.ttl) { this.del(k); return null; }
-      return obj.value;
+      var r = localStorage.getItem(this._k(k));
+      if (!r) return null;
+      var o = JSON.parse(r);
+      if (o.ttl !== null && Date.now() - o.ts > o.ttl) { this.del(k); return null; }
+      return o.value;
     } catch(e) { return null; }
   },
-  set: function(k, value, ttl) {
-    try {
-      localStorage.setItem(this._k(k), JSON.stringify({ value: value, ts: Date.now(), ttl: ttl }));
-    } catch(e) {}
+  set: function(k, v, ttl) {
+    try { localStorage.setItem(this._k(k), JSON.stringify({ value: v, ts: Date.now(), ttl: ttl })); } catch(e) {}
   },
   del: function(k) { try { localStorage.removeItem(this._k(k)); } catch(e) {} },
   age: function(k) {
-    try {
-      var raw = localStorage.getItem(this._k(k));
-      if (!raw) return null;
-      return Date.now() - JSON.parse(raw).ts;
-    } catch(e) { return null; }
+    try { var r = localStorage.getItem(this._k(k)); return r ? Date.now() - JSON.parse(r).ts : null; } catch(e) { return null; }
   },
 };
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
 function dateStr(d) { return d.toISOString().slice(0, 10); }
-function fmtDate(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', {month:'short', day:'numeric'}) : '-'; }
-function fmtTime(ms) { return ms ? new Date(ms).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit'}) : ''; }
-function esc(s) { return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function fmtDate(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { month:'short', day:'numeric' }) : '-'; }
+function fmtTime(ms) { return ms ? new Date(ms).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' }) : ''; }
+function esc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 function fmtAge(ms) {
   if (ms == null) return '';
   var s = Math.floor(ms / 1000);
   if (s < 15) return 'just now';
   if (s < 60) return s + 's ago';
   var m = Math.floor(s / 60);
-  if (m < 60) return m + 'm ago';
-  return Math.floor(m / 60) + 'h ago';
+  return m < 60 ? m + 'm ago' : Math.floor(m / 60) + 'h ago';
 }
 function getTeam(id) {
   for (var i = 0; i < TEAMS.length; i++) { if (TEAMS[i].id === id) return TEAMS[i]; }
   return { name:'Unknown', abbr:'???', accent:'#555' };
+}
+function gridCols(n) {
+  if (n <= 1) return 1;
+  var wide = window.innerWidth >= 600;
+  if (wide) return n <= 3 ? n : (n === 4 ? 2 : 3);
+  return 2;
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -116,17 +114,11 @@ async function apiFetchStandings() {
   var d = await r.json();
   var out = {};
   for (var i = 0; i < (d.records || []).length; i++) {
-    var div = d.records[i];
-    var divName = div.division && div.division.name || '';
-    for (var j = 0; j < (div.teamRecords || []).length; j++) {
-      var tr = div.teamRecords[j];
-      out[tr.team.id] = {
-        wins: tr.wins,
-        losses: tr.losses,
-        rank: tr.divisionRank,
-        divName: divName,
-        gb: tr.gamesBack,
-      };
+    var rec = d.records[i];
+    var dn  = (rec.division && rec.division.name) || '';
+    for (var j = 0; j < (rec.teamRecords || []).length; j++) {
+      var tr = rec.teamRecords[j];
+      out[tr.team.id] = { wins: tr.wins, losses: tr.losses, rank: tr.divisionRank, div: dn };
     }
   }
   return out;
@@ -135,249 +127,323 @@ async function apiFetchStandings() {
 async function apiFetchSchedule(teamId) {
   var past   = dateStr(new Date(Date.now() - 14 * 86400000));
   var future = dateStr(new Date(Date.now() + 14 * 86400000));
-  var url = API + '/schedule?sportId=1&teamId=' + teamId
-          + '&startDate=' + past + '&endDate=' + future + '&gameType=R,S';
-  var r = await fetch(url);
+  var r = await fetch(API + '/schedule?sportId=1&teamId=' + teamId
+        + '&startDate=' + past + '&endDate=' + future + '&gameType=R,S');
   if (!r.ok) throw new Error('schedule HTTP ' + r.status);
   var d = await r.json();
-
   var live = [], recent = [], upcoming = [];
   for (var i = 0; i < (d.dates || []).length; i++) {
     var day = d.dates[i];
     for (var j = 0; j < (day.games || []).length; j++) {
-      var g = day.games[j];
-      var state  = (g.status && g.status.abstractGameState) || '';
-      var detail = (g.status && g.status.detailedState) || '';
-      var isHome = g.teams.home.team.id === teamId;
-      var mine   = isHome ? g.teams.home : g.teams.away;
-      var opp    = isHome ? g.teams.away : g.teams.home;
-      var entry  = {
+      var g     = day.games[j];
+      var state = (g.status && g.status.abstractGameState) || '';
+      var home  = g.teams.home.team.id === teamId;
+      var mine  = home ? g.teams.home : g.teams.away;
+      var opp   = home ? g.teams.away : g.teams.home;
+      var e = {
         dateMs:   new Date(g.gameDate).getTime(),
-        isHome:   isHome,
+        home:     home,
+        oppId:    opp.team.id,
         opponent: opp.team.name,
         myScore:  mine.score != null ? mine.score : null,
         oppScore: opp.score  != null ? opp.score  : null,
         win:      state === 'Final' ? (mine.isWinner || false) : null,
         state:    state,
-        detail:   detail,
+        detail:   (g.status && g.status.detailedState) || '',
       };
-      if (state === 'Live')        live.push(entry);
-      else if (state === 'Final')  recent.push(entry);
-      else                         upcoming.push(entry);
+      if (state === 'Live')       live.push(e);
+      else if (state === 'Final') recent.push(e);
+      else                        upcoming.push(e);
     }
   }
-  recent.sort(function(a,b) { return b.dateMs - a.dateMs; });
-  upcoming.sort(function(a,b) { return a.dateMs - b.dateMs; });
-  return { live: live, recent: recent.slice(0,3), next: upcoming[0] || null };
+  recent.sort(function(a, b) { return b.dateMs - a.dateMs; });
+  upcoming.sort(function(a, b) { return a.dateMs - b.dateMs; });
+  return { live: live, recent: recent.slice(0, 2), next: upcoming[0] || null };
 }
 
 // ── STATE ─────────────────────────────────────────────────────────────────────
 function initState() {
-  var teamId   = Cache.get('teamId');
-  var gamesAge = Cache.age('games');
+  var ids   = Cache.get('teamIds') || [];
+  var games = {};
+  for (var i = 0; i < ids.length; i++) {
+    var cg = Cache.get('g' + ids[i]);
+    if (cg) games[ids[i]] = cg;
+  }
   return {
-    view:      teamId ? 'dashboard' : 'setup',
-    teamId:    teamId,
+    view:      ids.length ? 'dashboard' : 'setup',
+    teamIds:   ids,
+    pending:   ids.slice(),
+    search:    '',
     standings: Cache.get('standings') || null,
-    games:     Cache.get('games')     || null,
+    games:     games,
     loading:   false,
-    loadStatus:'',
+    status:    '',
     error:     null,
-    lastUpdate: gamesAge != null ? new Date(Date.now() - gamesAge) : null,
   };
 }
 
-var S, _fetchScheduled;
+var S, _fetching;
 
 function set(patch) {
   S = Object.assign({}, S, patch);
   render();
 }
 
-// ── RENDER ────────────────────────────────────────────────────────────────────
 function render() {
   document.getElementById('app').innerHTML = S.view === 'setup' ? html_setup() : html_dash();
   if (S.view === 'setup') bind_setup();
   else                    bind_dash();
 
-  if (S.view === 'dashboard' && !S.loading && !_fetchScheduled) {
-    var age = Cache.age('games');
-    if (age == null || age > TTL.games) {
-      _fetchScheduled = true;
-      setTimeout(function() { _fetchScheduled = false; fetchAll(); }, 0);
+  if (S.view === 'dashboard' && !S.loading && !_fetching) {
+    var stale = false;
+    for (var i = 0; i < S.teamIds.length; i++) {
+      var a = Cache.age('g' + S.teamIds[i]);
+      if (a == null || a > TTL.games) { stale = true; break; }
     }
+    if (stale) { _fetching = true; setTimeout(function() { _fetching = false; fetchAll(); }, 0); }
   }
 }
 
 // ── SETUP VIEW ────────────────────────────────────────────────────────────────
-function teamListHTML(teams) {
-  return teams.map(function(t) {
-    return '<button class="team-btn" data-id="' + t.id + '">'
-      + esc(t.name)
-      + '<span style="color:#2a2a2a;"> ' + t.abbr + '</span></button>';
+function teamRowsHTML(list, pending) {
+  return list.map(function(t) {
+    var on = pending.indexOf(t.id) !== -1;
+    return '<button class="tb' + (on ? ' on' : '') + '" data-id="' + t.id + '">'
+      + esc(t.name) + ' <span style="color:#2a2a2a;">' + t.abbr + '</span>'
+      + (on ? '<span style="color:#4ADE80;float:right;padding-right:4px;">+</span>' : '')
+      + '</button>';
   }).join('');
 }
 
 function html_setup() {
-  return '<div style="min-height:100vh;padding:20px;">'
-    + '<div style="color:#333;font-size:9px;letter-spacing:.18em;margin-bottom:20px;">MLB TERMINAL</div>'
-    + '<input id="teamSearch" type="text" placeholder="search team..." autocomplete="off" '
-    + 'style="width:100%;background:#0f0f0f;border:1px solid #222;border-radius:3px;'
-    + 'color:#ccc;font-size:11px;padding:8px 10px;outline:none;margin-bottom:12px;"/>'
-    + '<div id="teamList">' + teamListHTML(TEAMS) + '</div>'
+  var q    = S.search.toLowerCase();
+  var list = q ? TEAMS.filter(function(t) {
+    return t.name.toLowerCase().indexOf(q) !== -1 || t.abbr.toLowerCase().indexOf(q) !== -1;
+  }) : TEAMS;
+  var n    = S.pending.length;
+  var btnColor  = n ? '#555' : '#252525';
+  var btnBorder = n ? '#252525' : '#1a1a1a';
+  return '<div style="height:100%;display:flex;flex-direction:column;overflow:hidden;">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid #141414;flex-shrink:0;">'
+    + '<span style="color:#2a2a2a;font-size:9px;letter-spacing:.15em;">MLB TERMINAL</span>'
+    + '<div style="display:flex;gap:10px;align-items:center;">'
+    + '<span style="color:#252525;font-size:9px;">' + n + ' / ' + MAX + '</span>'
+    + '<button id="doneBtn"' + (n ? '' : ' disabled') + ' style="background:none;border:1px solid ' + btnBorder + ';color:' + btnColor + ';font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">DONE</button>'
+    + '</div></div>'
+    + '<input id="srch" type="text" placeholder="search..." autocomplete="off" value="' + esc(S.search) + '" '
+    + 'style="flex-shrink:0;width:100%;background:#0a0a0a;border:none;border-bottom:1px solid #141414;'
+    + 'color:#ccc;font-size:11px;padding:10px 12px;outline:none;"/>'
+    + '<div id="tlist" style="flex:1;overflow-y:auto;">' + teamRowsHTML(list, S.pending) + '</div>'
     + '</div>';
 }
 
 function bindTeamBtns() {
-  var btns = document.querySelectorAll('.team-btn');
+  var btns = document.querySelectorAll('.tb');
   for (var i = 0; i < btns.length; i++) {
-    btns[i].addEventListener('click', function() {
-      var id = parseInt(this.getAttribute('data-id'), 10);
-      Cache.set('teamId', id, null);
-      set({ view:'dashboard', teamId:id, games:null, standings:null, error:null });
-    });
+    (function(btn) {
+      btn.addEventListener('click', function() {
+        var id  = parseInt(btn.getAttribute('data-id'), 10);
+        var idx = S.pending.indexOf(id);
+        var np;
+        if (idx !== -1) {
+          np = S.pending.filter(function(x) { return x !== id; });
+        } else if (S.pending.length < MAX) {
+          np = S.pending.concat([id]);
+        } else { return; }
+        set({ pending: np });
+      });
+    })(btns[i]);
   }
 }
 
 function bind_setup() {
-  document.getElementById('teamSearch').addEventListener('input', function() {
-    var q = this.value.toLowerCase();
-    var filtered = q
-      ? TEAMS.filter(function(t) { return t.name.toLowerCase().indexOf(q) !== -1 || t.abbr.toLowerCase().indexOf(q) !== -1; })
-      : TEAMS;
-    document.getElementById('teamList').innerHTML = teamListHTML(filtered);
-    bindTeamBtns();
-  });
+  var inp = document.getElementById('srch');
+  if (inp) {
+    inp.addEventListener('input', function() {
+      S = Object.assign({}, S, { search: this.value });
+      var q    = this.value.toLowerCase();
+      var list = q ? TEAMS.filter(function(t) {
+        return t.name.toLowerCase().indexOf(q) !== -1 || t.abbr.toLowerCase().indexOf(q) !== -1;
+      }) : TEAMS;
+      var tl = document.getElementById('tlist');
+      if (tl) { tl.innerHTML = teamRowsHTML(list, S.pending); bindTeamBtns(); }
+    });
+  }
+  var done = document.getElementById('doneBtn');
+  if (done) {
+    done.addEventListener('click', function() {
+      if (!S.pending.length) return;
+      var ids = S.pending.slice();
+      Cache.set('teamIds', ids, null);
+      var games = {};
+      for (var i = 0; i < ids.length; i++) { if (S.games[ids[i]]) games[ids[i]] = S.games[ids[i]]; }
+      set({ view: 'dashboard', teamIds: ids, games: games });
+    });
+  }
   bindTeamBtns();
 }
 
 // ── DASHBOARD VIEW ────────────────────────────────────────────────────────────
 function html_dash() {
-  var team     = getTeam(S.teamId);
-  var standing = S.standings && S.standings[S.teamId];
-  var games    = S.games;
-  var gamesAge = Cache.age('games');
+  var ids  = S.teamIds;
+  var cols = gridCols(ids.length);
+  var rows = Math.ceil(ids.length / cols);
 
-  var ageLabel = S.loading
-    ? (S.loadStatus || '...')
-    : gamesAge != null ? 'updated ' + fmtAge(gamesAge) : '';
+  // Freshest age label across all teams
+  var gAge = null;
+  for (var i = 0; i < ids.length; i++) {
+    var a = Cache.age('g' + ids[i]);
+    if (a != null && (gAge == null || a < gAge)) gAge = a;
+  }
+  var ageLabel = S.loading ? (S.status || '...') : (gAge != null ? fmtAge(gAge) : '');
 
-  var record  = standing ? standing.wins + '-' + standing.losses : (S.loading ? '...' : '--');
-  var divInfo = standing ? '#' + standing.rank + ' ' + standing.divName : '';
+  var cards = ids.map(function(id, idx) {
+    var alone  = ids.length % cols === 1 && idx === ids.length - 1;
+    var colSpan = alone ? 'grid-column:1/-1;' : '';
+    return '<div style="' + colSpan + 'background:#0d0d0d;overflow:hidden;display:flex;flex-direction:column;padding:9px 10px;min-height:0;">'
+      + html_card(id)
+      + '</div>';
+  }).join('');
 
-  var header = '<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 12px;border-bottom:1px solid #141414;">'
-    + '<span style="color:' + team.accent + ';font-size:12px;font-weight:700;letter-spacing:.08em;">' + esc(team.abbr) + '</span>'
-    + '<div style="display:flex;align-items:center;gap:10px;">'
+  return '<div style="height:100%;display:flex;flex-direction:column;">'
+    + '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-bottom:1px solid #141414;flex-shrink:0;">'
     + '<span style="color:#252525;font-size:9px;">' + esc(ageLabel) + '</span>'
-    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #1e1e1e;color:' + (S.loading ? '#222' : '#444') + ';font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
-    + '<button id="backBtn" style="background:none;border:none;color:#1e1e1e;font-size:9px;cursor:pointer;">x</button>'
+    + '<div style="display:flex;gap:8px;">'
+    + '<button id="refreshBtn"' + (S.loading ? ' disabled' : '') + ' style="background:none;border:1px solid #1e1e1e;color:' + (S.loading ? '#1e1e1e' : '#3a3a3a') + ';font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">' + (S.loading ? '...' : 'REFRESH') + '</button>'
+    + '<button id="editBtn" style="background:none;border:1px solid #1e1e1e;color:#3a3a3a;font-size:9px;padding:3px 8px;border-radius:2px;cursor:pointer;">EDIT</button>'
+    + '</div></div>'
+    + '<div style="flex:1;display:grid;grid-template-columns:repeat(' + cols + ',1fr);grid-template-rows:repeat(' + rows + ',1fr);gap:1px;background:#141414;min-height:0;">'
+    + cards
+    + '</div>'
+    + '</div>';
+}
+
+function html_card(id) {
+  var team   = getTeam(id);
+  var st     = S.standings && S.standings[id];
+  var gd     = S.games[id];
+  var record = st ? st.wins + '-' + st.losses : (S.loading ? '...' : '--');
+  var divTxt = st ? '#' + st.rank + ' ' + st.div : '';
+
+  var hdr = '<div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:5px;flex-shrink:0;">'
+    + '<span style="color:' + team.accent + ';font-size:13px;font-weight:700;letter-spacing:.06em;">' + esc(team.abbr) + '</span>'
+    + '<div style="text-align:right;">'
+    + '<div style="color:#d0d0d0;font-size:15px;font-weight:700;line-height:1;">' + esc(record) + '</div>'
+    + (divTxt ? '<div style="color:#252525;font-size:8px;margin-top:1px;">' + esc(divTxt) + '</div>' : '')
     + '</div></div>';
 
-  var recordRow = '<div style="display:flex;align-items:baseline;gap:12px;padding:10px 12px 8px;">'
-    + '<span style="color:#d0d0d0;font-size:20px;font-weight:700;">' + esc(record) + '</span>'
-    + (divInfo ? '<span style="color:#2a2a2a;font-size:9px;">' + esc(divInfo) + '</span>' : '')
-    + '</div>';
-
-  var gamesHtml = '';
-  if (S.error) {
-    gamesHtml = '<div style="padding:0 12px 10px;color:#7f2020;font-size:9px;">' + esc(S.error) + '</div>';
-  } else if (!games) {
-    gamesHtml = '<div style="padding:0 12px 10px;color:#1e1e1e;font-size:9px;">loading...</div>';
+  var body;
+  if (!gd) {
+    body = '<div style="color:#1e1e1e;font-size:9px;">' + (S.loading ? 'fetching...' : '--') + '</div>';
   } else {
-    var live   = games.live || [];
-    var recent = games.recent || [];
-    var next   = games.next || null;
-    var liveGame = live[0] || null;
-
-    var recentRows = recent.length
-      ? recent.map(function(g) { return html_gamerow(g, false); }).join('')
-      : '<div class="game-row"><span style="color:#222;font-size:9px;">NO RECENT GAMES</span></div>';
-
-    gamesHtml = '<div style="padding:0 12px 10px;">'
-      + (liveGame ? html_gamerow(liveGame, true) : html_nextrow(next))
-      + '<div style="border-top:1px solid #161616;margin:6px 0 4px;"></div>'
-      + recentRows
+    var liveGame = gd.live && gd.live[0];
+    var nextRow  = liveGame ? html_gamerow(liveGame, true) : html_nextrow(gd.next);
+    var recRows  = (gd.recent && gd.recent.length)
+      ? gd.recent.map(function(g) { return html_gamerow(g, false); }).join('')
+      : '<div class="gr"><span style="color:#1e1e1e;font-size:9px;">no recent</span></div>';
+    body = '<div style="flex:1;min-height:0;overflow:hidden;">'
+      + nextRow
+      + '<div style="border-top:1px solid #161616;margin:4px 0 3px;"></div>'
+      + recRows
       + '</div>';
   }
 
-  return '<div style="min-height:100vh;">' + header + recordRow + gamesHtml + '</div>';
+  return hdr + body;
 }
 
 function html_gamerow(g, isLive) {
-  var rc = isLive ? '#FFB612' : (g.win ? '#4ADE80' : '#F87171');
+  var rc       = isLive ? '#FFB612' : (g.win ? '#4ADE80' : '#F87171');
+  var oppTeam  = getTeam(g.oppId);
+  var oppName  = oppTeam.abbr !== '???' ? oppTeam.abbr : esc(g.opponent).slice(0, 9);
   var hasScore = g.myScore != null && g.oppScore != null;
   var icon = isLive
-    ? '<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#FFB612;animation:blink 1.4s infinite;flex-shrink:0;margin-right:2px;"></span>'
+    ? '<span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#FFB612;animation:blink 1.4s infinite;flex-shrink:0;"></span>'
     : '<span style="color:' + rc + ';width:10px;flex-shrink:0;">' + (g.win ? 'W' : 'L') + '</span>';
   var datePart  = isLive ? (g.detail || 'LIVE') : fmtDate(g.dateMs);
-  var scorePart = hasScore ? g.myScore + '-' + g.oppScore : (isLive ? 'LIVE' : fmtTime(g.dateMs));
-  return '<div class="game-row">'
+  var scorePart = hasScore ? g.myScore + '-' + g.oppScore : (isLive ? '' : fmtTime(g.dateMs));
+  return '<div class="gr">'
     + icon
-    + '<span style="color:#454545;width:50px;flex-shrink:0;">' + esc(String(datePart)) + '</span>'
-    + '<span style="color:#686868;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-    + (g.isHome ? 'vs' : '@') + ' ' + esc(g.opponent)
+    + '<span style="color:#3a3a3a;width:44px;flex-shrink:0;font-size:9px;">' + esc(String(datePart)) + '</span>'
+    + '<span style="color:#606060;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+    + (g.home ? 'vs ' : '@ ') + oppName
     + '</span>'
-    + '<span style="color:#c8c8c8;font-weight:700;font-size:11px;flex-shrink:0;">' + esc(String(scorePart)) + '</span>'
+    + '<span style="color:#aaa;font-weight:700;font-size:10px;flex-shrink:0;">' + esc(String(scorePart)) + '</span>'
     + '</div>';
 }
 
 function html_nextrow(g) {
-  if (!g) return '<div class="game-row"><span style="color:#282828;font-size:9px;">NO UPCOMING GAMES</span></div>';
-  return '<div class="game-row">'
-    + '<span style="color:#334455;flex-shrink:0;width:10px;">-</span>'
-    + '<span style="color:#454545;width:50px;flex-shrink:0;">' + fmtDate(g.dateMs) + '</span>'
-    + '<span style="color:#686868;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
-    + (g.isHome ? 'vs' : '@') + ' ' + esc(g.opponent)
+  if (!g) return '<div class="gr"><span style="color:#1e1e1e;font-size:9px;">no upcoming</span></div>';
+  var oppTeam = getTeam(g.oppId);
+  var oppName = oppTeam.abbr !== '???' ? oppTeam.abbr : esc(g.opponent).slice(0, 9);
+  return '<div class="gr">'
+    + '<span style="color:#2a3a4a;flex-shrink:0;width:10px;">-</span>'
+    + '<span style="color:#3a3a3a;width:44px;flex-shrink:0;font-size:9px;">' + fmtDate(g.dateMs) + '</span>'
+    + '<span style="color:#505050;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+    + (g.home ? 'vs ' : '@ ') + oppName
     + '</span>'
-    + '<span style="color:#484848;">' + fmtTime(g.dateMs) + '</span>'
+    + '<span style="color:#383838;font-size:9px;flex-shrink:0;">' + fmtTime(g.dateMs) + '</span>'
     + '</div>';
 }
 
 function bind_dash() {
   var rb = document.getElementById('refreshBtn');
   if (rb) rb.addEventListener('click', function() { if (!S.loading) fetchAll(true); });
-  var bb = document.getElementById('backBtn');
-  if (bb) bb.addEventListener('click', function() {
-    Cache.del('teamId');
-    set({ view:'setup', teamId:null, games:null, standings:null, error:null });
+  var eb = document.getElementById('editBtn');
+  if (eb) eb.addEventListener('click', function() {
+    set({ view: 'setup', pending: S.teamIds.slice(), search: '' });
   });
 }
 
 // ── FETCH ─────────────────────────────────────────────────────────────────────
 async function fetchAll(force) {
   force = force || false;
-  set({ loading:true, loadStatus:'fetching standings...', error:null });
+  set({ loading: true, status: 'loading...', error: null });
   try {
     var standings = S.standings;
-    var sAge = Cache.age('standings');
-    if (force || !standings || sAge == null || sAge > TTL.standings) {
+    var sa = Cache.age('standings');
+    if (force || !standings || sa == null || sa > TTL.standings) {
       standings = await apiFetchStandings();
       Cache.set('standings', standings, TTL.standings);
     }
+    set({ standings: standings, status: 'fetching games...' });
 
-    set({ standings:standings, loadStatus:'fetching games...' });
+    var ids = S.teamIds;
+    var results = await Promise.all(ids.map(function(id) {
+      return apiFetchSchedule(id)
+        .then(function(data) { return { id: id, data: data }; })
+        .catch(function(e)   { return { id: id, err: e.message }; });
+    }));
 
-    var games = await apiFetchSchedule(S.teamId);
-    Cache.set('games', games, TTL.games);
-
-    set({ games:games, standings:standings, loading:false, loadStatus:'', lastUpdate:new Date() });
+    var games = Object.assign({}, S.games);
+    for (var i = 0; i < results.length; i++) {
+      if (!results[i].err) {
+        games[results[i].id] = results[i].data;
+        Cache.set('g' + results[i].id, results[i].data, TTL.games);
+      }
+    }
+    set({ games: games, standings: standings, loading: false, status: '' });
   } catch(e) {
-    set({ loading:false, loadStatus:'', error:e.message });
+    set({ loading: false, status: '', error: e.message });
   }
 }
 
+// Re-layout grid on orientation change
+window.addEventListener('resize', function() {
+  if (S && S.view === 'dashboard') render();
+});
+
 // ── INIT ──────────────────────────────────────────────────────────────────────
-window.onerror = function(msg, src, line, col, err) {
+window.onerror = function(msg, src, line, col) {
   var el = document.getElementById('app');
-  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + msg + '<br><br>line ' + line + ':' + col + '</div>';
+  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + msg + '<br>line ' + line + ':' + col + '</div>';
 };
 try {
   S = initState();
-  _fetchScheduled = false;
+  _fetching = false;
   render();
 } catch(e) {
   var el = document.getElementById('app');
-  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + e.message + '<br><br>' + (e.stack || '') + '</div>';
+  if (el) el.innerHTML = '<div style="padding:20px;color:#F87171;font-family:monospace;font-size:11px;word-break:break-all;"><div style="color:#555;margin-bottom:8px;">ERROR</div>' + e.message + '</div>';
 }
 </script>
 </body>
